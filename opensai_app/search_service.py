@@ -3,165 +3,101 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from typing import cast
 
-import pandas as pd
+from .conciliation import quote, reconcile_page
+from .config import DIRECT, SOURCES, UPSTREAM_FAILURE_MESSAGE, settings
+from .observability import SEARCHES, STALE, logger
+from .pagination import Cursor, fingerprint, merge_rows
+from .socrata_client import SOURCE_ERRORS, Batch, SocrataClient
 
-from .config import SOURCES, settings, UPSTREAM_FAILURE_MESSAGE
-from .observability import logger
-from .socrata_client import CircuitOpenError, RequestBudgetExceeded, SocrataClient
-
-
-SourceTotals = dict[str, int]
-
-
-@dataclass(frozen=True)
-class PageWindow:
-    total_pages: int
-    safe_page: int
-    rows_limit: int
-
-
-@dataclass(frozen=True)
-class CountPhaseResult:
-    source_totals: SourceTotals
-    successful_sources: set[str]
-    total_count: int
-
-
-@dataclass(frozen=True)
-class RowPhaseResult:
-    frames: list[pd.DataFrame]
-    available_source_totals: SourceTotals
+MODES = {"nombre": "Nombre", "exacto": "Nombre exacto", "nit": "NIT o documento"}
 
 
 @dataclass
 class SearchExecution:
     contractor: str | None
     year: int
-    requested_page: int
+    current_page: int
     current_year: int
+    mode: str = "nombre"
+    direct: bool = False
     warnings: list[str] = field(default_factory=list)
+    rows: list[dict] = field(default_factory=list)
+    stale: list[str] = field(default_factory=list)
+    revisions: dict[str, str] = field(default_factory=dict)
     error: str | None = None
+    status: int = 200
+    partial: bool = False
     no_results: bool = False
-    count: int = 0
-    current_page: int = 1
-    pages: int = 0
     limited_results: bool = False
-    upstream_outage: bool = False
-    request_budget_seconds: int = field(default_factory=lambda: int(settings.search.request_budget_seconds))
-    final_df: pd.DataFrame | None = None
+    total: int | None = None
+    previous: str = ""
+    following: str = ""
 
-    @classmethod
-    def initial(
-        cls,
-        contractor: str | None,
-        year: int,
-        requested_page: int,
-        current_year: int,
-    ) -> "SearchExecution":
-        return cls(
-            contractor=contractor,
-            year=year,
-            requested_page=requested_page,
-            current_year=current_year,
-            current_page=requested_page,
-        )
-
-_ALLOWED_INPUT_RE = re.compile(r"[^a-zA-Z0-9\sñÑáéíóúÁÉÍÓÚ\.\-,&()/]")
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+    def observe(self, name: str, data: Batch) -> None:
+        self.revisions[name] = data.modified
+        if data.stale:
+            STALE.labels(name).inc()
+            self.stale.append(name.replace("_", " ").replace("DIRECTO", "directo"))
 
 
 def clean_input(text: str) -> str:
-    if not text:
-        return ""
-    return _ALLOWED_INPUT_RE.sub("", text).strip()
+    return " ".join(unicodedata.normalize("NFC", text or "").split())
 
 
-def format_soql_string(text: str) -> str:
-    return _CONTROL_CHARS_RE.sub("", text).replace("'", "''")
-
-
-def remove_accents(text: str) -> str:
-    normalized = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
-
-
-def build_contractor_search_expression(col_map: dict[str, str], contractor: str) -> str:
-    if settings.search.use_unaccent:
-        contractor_term = remove_accents(contractor).upper()
-        field_expr = f"upper(unaccent({col_map['contratista']}))"
-    else:
-        contractor_term = contractor.upper()
-        field_expr = f"upper({col_map['contratista']})"
-
-    safe_contractor = format_soql_string(contractor_term)
-    if settings.search.search_mode == "starts_with":
-        return f"starts_with({field_expr}, '{safe_contractor}')"
-    if settings.search.search_mode == "contains":
-        return f"contains({field_expr}, '{safe_contractor}')"
-    return (
-        f"{field_expr} = '{safe_contractor}' OR "
-        f"starts_with({field_expr}, '{safe_contractor} ') OR "
-        f"contains({field_expr}, ' {safe_contractor}')"
-    )
-
-
-def build_where_clause(col_map: dict[str, str], contractor: str, year: int) -> str:
-    start_date = f"{year}-01-01T00:00:00"
-    end_date = f"{year}-12-31T23:59:59"
-    search_expr = build_contractor_search_expression(col_map, contractor)
-    return (
-        f"{col_map['fecha']} BETWEEN '{start_date}' AND '{end_date}' "
-        f"AND ({search_expr})"
-    )
-
-
-def build_source_where_clause(source_name: str, col_map: dict[str, str], contractor: str, year: int) -> str:
-    where_clause = build_where_clause(col_map, contractor, year)
-    if source_name == "SECOP_I":
-        return f"({where_clause}) AND origen = 'SECOPI'"
-    return where_clause
-
-
-def validate_search_inputs(contractor: str, year: int, current_year: int) -> str:
-    cleaned_contractor = clean_input(contractor)
-    if len(cleaned_contractor) < 3:
-        raise ValueError("Ingrese al menos 3 caracteres válidos.")
-    if not (2000 <= year <= current_year + 1):
+def validate_search_inputs(contractor, year, current_year, mode="nombre"):
+    term = clean_input(contractor)
+    if mode not in MODES:
+        raise ValueError("Seleccione una forma de búsqueda válida.")
+    if mode == "nit":
+        if not re.fullmatch(r"[0-9. ]+(?:-[0-9])?", term):
+            raise ValueError("Escriba el documento sin letras. Puede incluir el dígito después de un guion.")
+        term = re.sub(r"[. ]", "", term.split("-")[0])
+        if not 3 <= len(term) <= 20:
+            raise ValueError("El documento debe tener entre 3 y 20 dígitos.")
+    elif not 3 <= len(term) <= 160 or any(unicodedata.category(c).startswith("C") for c in term):
+        raise ValueError("Escriba entre 3 y 160 caracteres válidos.")
+    if not 2000 <= year <= current_year + 1:
         raise ValueError(f"El año debe estar entre 2000 y {current_year + 1}.")
-    return cleaned_contractor
+    return term
 
 
-def calculate_page_window(total_count: int, page: int) -> PageWindow:
-    reachable_count = min(total_count, settings.search.max_query_window)
-    total_pages = (reachable_count + settings.search.per_page - 1) // settings.search.per_page if reachable_count > 0 else 0
-    safe_page = max(1, min(page, total_pages)) if total_pages > 0 else 1
-    rows_limit = min(safe_page * settings.search.per_page, settings.search.max_query_window)
-    return PageWindow(total_pages=total_pages, safe_page=safe_page, rows_limit=rows_limit)
+def build_contractor_search_expression(col_map, contractor, mode="nombre"):
+    if mode == "nit":
+        return f"{col_map['documento']} = {quote(contractor)}"
+    column = col_map["contratista"]
+    if mode == "exacto":
+        return f"{column} = {quote(contractor)}"
+    if settings.search.use_unaccent:
+        contractor = "".join(
+            c for c in unicodedata.normalize("NFKD", contractor) if not unicodedata.combining(c)
+        )
+        column = f"unaccent({column})"
+    term = contractor.upper()
+    field_expr = f"upper({column})"
+    if settings.search.search_mode == "contains":
+        return f"contains({field_expr}, {quote(term)})"
+    prefix = f"starts_with({field_expr}, {quote(term)})"
+    if settings.search.search_mode == "starts_with":
+        return prefix
+    # Prefijo de palabra, tanto al comienzo como después de un espacio.
+    return f"{prefix} OR contains({field_expr}, {quote(' ' + term)})"
 
 
-def merge_and_sort_result_frames(frames: list[pd.DataFrame]) -> pd.DataFrame:
-    final_df = pd.concat(frames, ignore_index=True, copy=False)
-    if "fecha" in final_df.columns:
-        final_df["_fecha_sort"] = pd.to_datetime(final_df["fecha"], errors="coerce", utc=False)
-        sort_fields = ["_fecha_sort"] + (["row_id"] if "row_id" in final_df.columns else [])
-        final_df = final_df.sort_values(by=sort_fields, ascending=[False] * len(sort_fields))
-        final_df = final_df.drop(columns=["_fecha_sort"])
-    elif "row_id" in final_df.columns:
-        final_df = final_df.sort_values(by=["row_id"], ascending=[False])
-    return final_df
+def build_where_clause(col_map, contractor, year, mode="nombre"):
+    date = col_map["fecha"]
+    expression = build_contractor_search_expression(col_map, contractor, mode)
+    return f"{date} >= '{year}-01-01T00:00:00' AND {date} < '{year + 1}-01-01T00:00:00' AND ({expression})"
 
 
-def build_phase_deadline(total_deadline: float, phase_budget_seconds: float) -> float:
-    now = time.monotonic()
-    reserved_deadline = max(now + 0.2, total_deadline - settings.search.response_reserve_seconds)
-    return min(reserved_deadline, now + phase_budget_seconds)
+def build_source_where_clause(source_name, col_map, contractor, year, mode="nombre"):
+    where = build_where_clause(col_map, contractor, year, mode)
+    return f"({where}) AND origen = 'SECOPI'" if source_name == "SECOP_I" else where
 
 
 class SearchService:
-    def __init__(self, socrata_client: SocrataClient) -> None:
-        self._socrata_client = socrata_client
+    def __init__(self, socrata_client: SocrataClient):
+        self.client = socrata_client
 
     async def execute_search(
         self,
@@ -169,160 +105,139 @@ class SearchService:
         year: int,
         page: int,
         current_year: int,
+        *,
+        mode: str = "nombre",
+        direct: bool = False,
+        cursor: str = "",
+        include_total: bool = False,
     ) -> SearchExecution:
-        execution = SearchExecution.initial(contractor, year, page, current_year)
-        warnings = execution.warnings
-
-        if not contractor:
-            return execution
-
+        result = SearchExecution(contractor, year, page, current_year, mode, direct)
+        if contractor is None:
+            return result
+        sources = {"SECOP_I_DIRECTO": DIRECT} if direct else SOURCES
+        cfg = settings.search
         try:
-            cleaned_contractor = validate_search_inputs(contractor, year, current_year)
-            request_deadline = time.monotonic() + settings.search.request_budget_seconds
-            count_deadline = build_phase_deadline(request_deadline, settings.search.count_phase_budget_seconds)
-            count_result = await self.collect_source_counts(cleaned_contractor, year, count_deadline, warnings)
+            term = validate_search_inputs(contractor, year, current_year, mode)
+            if page < 1 or (page - 1) * cfg.per_page >= cfg.max_query_window:
+                raise ValueError("Página fuera del límite de navegación.")
+            scope = fingerprint([term, year, mode, direct, cfg.per_page, cfg.search_mode, cfg.use_unaccent])
+            boundary = Cursor.decode(cursor, scope, sources, page) if cursor else None
+        except ValueError as exc:
+            result.status = 400
+            result.error = str(exc)
+            return result
+        await self._page(result, sources, term, scope, boundary, include_total)
+        if result.error:
+            outcome = "error"
+        elif result.partial:
+            outcome = "partial"
+        else:
+            outcome = "empty" if result.no_results else "complete"
+        SEARCHES.labels(mode, outcome).inc()
+        return result
 
-            if not count_result.successful_sources:
-                execution.upstream_outage = True
-                execution.error = UPSTREAM_FAILURE_MESSAGE
-                return execution
-            if count_result.total_count == 0:
-                execution.no_results = True
-                return execution
+    async def _page(self, result, sources, term, scope, boundary, include_total):
+        cfg = settings.search
+        deadline = time.monotonic() + cfg.request_budget_seconds - cfg.response_reserve_seconds
+        start = (result.current_page - 1) * cfg.per_page
+        size = min(cfg.per_page, cfg.max_query_window - start)
+        reverse = bool(boundary and boundary.reverse)
+        # Solo los enlaces antiguos con page y sin cursor requieren reconstruir el prefijo.
+        skip = 0 if boundary else start
+        limit = skip + size + 1
+        filters = {
+            name: build_source_where_clause(name, src.cols, term, result.year, result.mode)
+            for name, src in sources.items()
+        }
+        end = min(deadline, time.monotonic() + cfg.rows_phase_budget_seconds)
 
-            initial_page_window = calculate_page_window(count_result.total_count, page)
-            rows_deadline = build_phase_deadline(request_deadline, settings.search.rows_phase_budget_seconds)
-            row_result = await self.collect_source_rows(
-                cleaned_contractor,
-                year,
-                initial_page_window.rows_limit,
-                count_result.source_totals,
-                count_result.successful_sources,
-                rows_deadline,
-                warnings,
-            )
+        async def read(name, src):
+            where = filters[name]
+            if boundary:
+                where += " AND " + boundary.condition(name, sources)
+            return await self.client.query_source_rows(name, src, where, limit, deadline=end, reverse=reverse)
 
-            if not row_result.frames:
-                execution.upstream_outage = True
-                execution.error = UPSTREAM_FAILURE_MESSAGE
-                return execution
+        replies = await asyncio.gather(*(read(n, s) for n, s in sources.items()), return_exceptions=True)
+        batches = {}
+        for name, reply in zip(sources, replies, strict=True):
+            if isinstance(reply, SOURCE_ERRORS):
+                logger.warning("Fuente incompleta %s (%s)", name, type(reply).__name__)
+                result.warnings.append(f"No se pudo consultar {name.replace('_', ' ')}.")
+                result.partial = True
+            elif isinstance(reply, BaseException):
+                raise reply
+            else:
+                batches[name] = reply
+                result.observe(name, reply)
 
-            available_total_count = sum(row_result.available_source_totals.values())
-            if available_total_count <= 0:
-                execution.upstream_outage = True
-                execution.error = UPSTREAM_FAILURE_MESSAGE
-                return execution
+        if not batches:
+            result.partial = False
+            result.error, result.status = UPSTREAM_FAILURE_MESSAGE, 503
+            return
+        version = fingerprint(result.revisions)
+        if boundary and not result.partial and version != boundary.version:
+            result.error = "Las fuentes cambiaron desde la página anterior. Reinicie la búsqueda."
+            result.status = 409
+            return
+        if result.partial and (boundary or start):
+            result.error = "La consulta está incompleta. Vuelva a intentar esta página."
+            result.status = 503
+            return
 
-            if available_total_count > settings.search.max_query_window:
-                execution.limited_results = True
-                warnings.append(
-                    f"Por rendimiento, la navegación está limitada a los primeros {settings.search.max_query_window} resultados."
+        rows = merge_rows(batches, reverse)
+        visible = rows[skip : skip + size]
+        if (boundary or start) and (not visible or (reverse and len(visible) < size)):
+            result.error, result.status = "La página ya no está disponible. Reinicie la búsqueda.", 409
+            return
+        result.rows = visible[::-1] if reverse else visible
+        more = reverse or len(rows) > skip + size
+        if not result.partial and include_total and not boundary:
+            await self._count(result, sources, filters, batches, limit, deadline)
+        if not result.partial:
+            result.no_results = not visible
+            if not more:
+                result.total = start + len(visible)
+            if start:
+                result.previous = Cursor.encode(result.rows[0], True, scope, version, result.current_page - 1)
+            if more and start + size < cfg.max_query_window:
+                result.following = Cursor.encode(
+                    result.rows[-1], False, scope, version, result.current_page + 1
+                )
+            elif more:
+                result.limited_results = True
+        await self._contrast(result, deadline)
+
+    async def _contrast(self, result, deadline):
+        integrated = [r for r in result.rows if r["fuente"] == "SECOP_I"]
+        if integrated:
+            try:
+                revision = await reconcile_page(self.client, integrated, min(deadline, time.monotonic() + 4))
+                if revision:
+                    result.observe("SECOP_I_DIRECTO", revision)
+            except SOURCE_ERRORS:
+                result.warnings.append("No se pudo contrastar la cuantía con SECOP I directo.")
+            if any(not row.get("relacion") for row in integrated):
+                result.warnings.append(
+                    "Hay registros sin cruce único. Verifique las cuantías en el expediente."
                 )
 
-            final_page_window = calculate_page_window(available_total_count, page)
-            execution.final_df = merge_and_sort_result_frames(row_result.frames)
-            execution.count = available_total_count
-            execution.current_page = final_page_window.safe_page
-            execution.pages = final_page_window.total_pages
-            return execution
-
-        except ValueError as exc:
-            execution.error = str(exc)
-            return execution
-        except RequestBudgetExceeded:
-            execution.upstream_outage = True
-            execution.error = UPSTREAM_FAILURE_MESSAGE
-            return execution
-        except Exception:
-            logger.exception("Unexpected error while processing search")
-            execution.error = "Error interno del servidor al procesar la solicitud."
-            return execution
-
-    async def collect_source_counts(
-        self,
-        contractor: str,
-        year: int,
-        deadline: float,
-        warnings: list[str],
-    ) -> CountPhaseResult:
-        count_tasks = [
-            self._socrata_client.query_source_count(
-                source_name,
-                source_config,
-                build_source_where_clause(source_name, source_config.cols, contractor, year),
-                deadline=deadline,
-            )
-            for source_name, source_config in SOURCES.items()
-        ]
-        count_results = await asyncio.gather(*count_tasks, return_exceptions=True)
-
-        source_totals: SourceTotals = {}
-        successful_sources: set[str] = set()
-        for (source_name, _), result in zip(SOURCES.items(), count_results, strict=False):
-            if isinstance(result, BaseException):
-                if isinstance(result, CircuitOpenError):
-                    warnings.append(f"{source_name} temporalmente no disponible (protección por sobrecarga).")
-                    logger.warning("Circuit open for source=%s during count phase", source_name)
-                else:
-                    warnings.append(f"No se pudo consultar {source_name}.")
-                    logger.error("Error counting source=%s: %s", source_name, result)
-                source_totals[source_name] = 0
-                continue
-            source_totals[source_name] = int(cast(int, result))
-            successful_sources.add(source_name)
-
-        total_count = sum(source_totals.values())  # failed sources already zeroed above
-        return CountPhaseResult(
-            source_totals=source_totals,
-            successful_sources=successful_sources,
-            total_count=total_count,
+    async def _count(self, result, sources, filters, batches, limit, deadline):
+        end = min(deadline, time.monotonic() + settings.search.count_phase_budget_seconds)
+        totals = await asyncio.gather(
+            *(
+                self.client.query_source_count(name, src, filters[name], deadline=end)
+                for name, src in sources.items()
+            ),
+            return_exceptions=True,
         )
-
-    async def collect_source_rows(
-        self,
-        contractor: str,
-        year: int,
-        rows_limit: int,
-        source_totals: SourceTotals,
-        successful_sources: set[str],
-        deadline: float,
-        warnings: list[str],
-    ) -> RowPhaseResult:
-        eligible = [
-            (source_name, source_config)
-            for source_name, source_config in SOURCES.items()
-            if source_name in successful_sources and source_totals.get(source_name, 0) > 0
-        ]
-        source_names = [name for name, _ in eligible]
-        row_tasks = [
-            self._socrata_client.query_source_rows(
-                source_name,
-                source_config,
-                build_source_where_clause(source_name, source_config.cols, contractor, year),
-                min(rows_limit, source_totals[source_name]),
-                deadline=deadline,
-            )
-            for source_name, source_config in eligible
-        ]
-        row_results = await asyncio.gather(*row_tasks, return_exceptions=True)
-
-        frames: list[pd.DataFrame] = []
-        available_source_totals: SourceTotals = {}
-        for source_name, result in zip(source_names, row_results, strict=False):
-            if isinstance(result, BaseException):
-                if isinstance(result, CircuitOpenError):
-                    warnings.append(f"{source_name} temporalmente no disponible (protección por sobrecarga).")
-                    logger.warning("Circuit open for source=%s during rows phase", source_name)
-                else:
-                    warnings.append(f"No se pudieron recuperar filas de {source_name}.")
-                    logger.error("Error loading rows for source=%s: %s", source_name, result)
-                continue
-            frame = cast(pd.DataFrame, result)
-            if frame.empty:
-                warnings.append(f"{source_name} devolvió conteo positivo pero no entregó filas utilizables.")
-                logger.warning("Source=%s returned empty rows after positive count", source_name)
-                continue
-            available_source_totals[source_name] = source_totals[source_name]
-            frames.append(frame)
-
-        return RowPhaseResult(frames=frames, available_source_totals=available_source_totals)
+        for name, total in zip(sources, totals, strict=True):
+            if isinstance(total, BaseException) and not isinstance(total, SOURCE_ERRORS):
+                raise total
+            if isinstance(total, SOURCE_ERRORS) or len(batches[name].rows) != min(total, limit):
+                result.partial = True
+                result.total = None
+                result.warnings.append(
+                    "Conteo incompleto o inconsistente. Repita la consulta sin solicitar el total."
+                )
+                return
+        result.total = sum(totals)

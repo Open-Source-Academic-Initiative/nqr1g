@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es-CO">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Contraste de contrato · SECOP II</title>
+    <style nonce="{{ request.state.csp_nonce }}">
+        body {font: 1rem/1.55 system-ui; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; color: #20374c}
+        h1 {font-size: 1.6rem; border-bottom: 3px solid #e8a020}
+        a {color: #1465ab} aside {background: #fff4d1; padding: .2rem 1rem}
+    </style>
+</head>
+<body>
+<main>
+    <a href="/">Nueva consulta</a>
+    <h1>Contrato {{ key }}</h1>
+    {% if warnings %}<aside>{% for message in warnings %}<p>{{ message }}</p>{% endfor %}</aside>{% endif %}
+    {% if process %}
+    <h2>Proceso {{ process.id_del_proceso }}</h2>
+    <p>Referencia {{ process.referencia_del_proceso or 'sin referencia' }}</p>
+    <p>{{ process.nombre_del_procedimiento or 'Sin nombre' }}</p>
+    <p>Presupuesto base del proceso · {{ process.get('precio_base')|money }}</p>
+    {% endif %}
+    {% if provider %}<p>Proveedor registrado · {{ provider }}</p>{% endif %}
+    {% if members %}
+    <h2>Integrantes publicados</h2>
+    <p>Verifique la vigencia del grupo en el expediente. No se distribuye el valor del contrato entre sus integrantes.</p>
+    <ul>{% for member in members %}<li>{{ member.nombre_participante or 'Sin nombre' }} · Participación reportada {{ member.participacion or 'sin dato' }}</li>{% endfor %}</ul>
+    {% endif %}
+    <h2>Fuentes consultadas</h2>
+    {% for dataset, stamp in stamps|dictsort %}
+    <p><a href="https://www.datos.gov.co/d/{{ dataset }}">{{ dataset }}</a> · {{ stamp|localdate }}</p>
+    {% endfor %}
+</main>
+</body>
+</html>
