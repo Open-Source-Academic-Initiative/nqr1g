@@ -1,56 +1,80 @@
-name: Build and Deploy
+name: Verificación y despliegue
 
 on:
   push:
-    branches: [ "production" ]
+    branches: [ "production", "main" ]
+  pull_request:
+
+concurrency:
+  group: nqr1g-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --only-binary=:all: -r requirements.txt
+      - run: python -m pip check
+      - run: python -m unittest discover -s tests -v
+        env:
+          GA4_MEASUREMENT_ID: "off"
+
   build:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/production'
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
 
     steps:
-      - name: Checkout repository
+      - name: Obtener el repositorio
         uses: actions/checkout@v4
 
-      - name: Log in to the Container registry
+      - name: Acceder al registro de contenedores
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Lowercase image name
+      - name: Normalizar el nombre de la imagen
         run: |
           echo "IMAGE_NAME_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')" >> ${GITHUB_ENV}
 
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOWER }}
-          tags: |
-            latest
-
-      - name: Build and push Docker image
+      - name: Construir y publicar la imagen verificada
+        id: image
         uses: docker/build-push-action@v5
         with:
           context: .
           push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOWER }}:latest
-          labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_REVISION=${{ github.sha }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOWER }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOWER }}:latest
+      - run: echo "Imagen ${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     needs: build
+    permissions:
+      packages: read
+      contents: read
     runs-on: ubuntu-latest
     steps:
-      - name: SSH Deploy
+      - name: Desplegar y verificar el servicio
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.OPENSAI_HOST }}
@@ -58,7 +82,7 @@ jobs:
           key: ${{ secrets.OPENSAI_SK }}
           port: ${{ secrets.OPENSAI_SSH_PORT }}
           script: |
-            set -e
+            set -eu
             # rootless systemctl --user over a non-login SSH session needs this
             export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 
@@ -66,10 +90,20 @@ jobs:
 
             # authenticate + pull the freshly-built image (private GHCR)
             echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u ${{ github.actor }} --password-stdin
-            podman pull "ghcr.io/${IMAGE_NAME_LOWER}:latest"
+            image="ghcr.io/${IMAGE_NAME_LOWER}"
+            expected="${{ needs.build.outputs.digest }}"
+            test -n "$expected"
+            podman pull "$image@$expected"
+            podman pull "$image:latest"
+            test "$(podman image inspect --format '{{.Id}}' "$image:latest")" = "$(podman image inspect --format '{{.Id}}' "$image@$expected")"
 
             # restart the supervised quadlet service (Restart=always, reboot-safe)
             systemctl --user daemon-reload
             systemctl --user restart nqr1g.service
-            sleep 3
-            systemctl --user --no-pager status nqr1g.service | head -8
+            systemctl --user is-active --quiet nqr1g.service
+            base=http://127.0.0.1:5000
+            curl -fsS --retry 5 --retry-connrefused --retry-delay 2 --max-time 4 "$base/healthz" |
+              grep -Fq '${{ github.sha }}'
+            curl -fsS --max-time 8 "$base/healthz/upstream"
+            curl -fsS --max-time 35 "$base/?contratista=860009578&modo=nit&anio=2025" |
+              grep -Fq 'Resultados de SECOP I y II'
