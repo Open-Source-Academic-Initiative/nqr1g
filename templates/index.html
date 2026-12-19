@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-CO">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -54,8 +54,8 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <style nonce="{{ csp_nonce }}">
         body { background-color: #f8f9fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-	.header-banner { 
-		margin-bottom: 2rem; 
+	.header-banner {
+		margin-bottom: 2rem;
   		background-color: #1465ab;
 		background-image: url("../static/banner-tile-pattern.svg");
 		background-repeat: repeat;
@@ -68,7 +68,10 @@
 	}
 
 	.header-banner img.banner-img {
-	  height: 250px;
+	  width: min(100%, 710px);
+          aspect-ratio: 4.2;
+          object-fit: cover;
+          object-position: top;
 	  position: relative;
 	  z-index: 1;
 	}
@@ -76,8 +79,8 @@
         .btn-primary { background-color: #2574af; border-color: #2574af; }
         .btn-primary:hover { background-color: #1a5c8e; }
         .icon { width: 1em; height: 1em; vertical-align: -0.125em; fill: currentColor; }
-        .table-responsive { 
-            box-shadow: 0 0 15px rgba(0,0,0,0.05); 
+        .table-responsive {
+            box-shadow: 0 0 15px rgba(0,0,0,0.05);
             border-radius: 8px;
             background: white;
             scrollbar-width: thin;
@@ -106,72 +109,54 @@
         }
 
         .table td { text-align: center; }
-        .table td:nth-child(1) { width: 40px; font-weight: bold; color: #2574af; } 
-        .table td:nth-child(2) { white-space: nowrap; font-weight: 600; color: #2574af; font-size: 0.85em; } 
-        .table td:nth-child(3) { 
-            white-space: nowrap; 
-            font-family: 'Courier New', monospace; 
-            font-size: 0.8em; 
-            color: #555; 
-            max-width: 130px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        } 
-
-        .table td:nth-child(4) { 
-            min-width: 160px; 
+        .table td:nth-child(1) { width: 40px; font-weight: bold; color: #2574af; }
+        .table td:nth-child(2) { min-width: 95px; font-weight: 600; color: #2574af; font-size: 0.85em; }
+        .table td:nth-child(3) { min-width: 158px; overflow-wrap: anywhere; text-align: left; }
+        .table td small { display: block; color: #425466; font: 0.8rem/1.4 system-ui; margin-top: .45rem; }
+        .table td a { display: block; margin: .6rem 0; }
+        .table td:nth-child(6) small { white-space: normal; letter-spacing: normal; }
+        .table td:nth-child(6) { min-width: 142px; }
+        .table td:nth-child(4) {
+            min-width: 110px;
             white-space: normal;
             text-align: left;
             font-size: 0.85em;
             line-height: 1.3;
-        } 
+        }
 
         .table td:nth-child(5) {
             text-align: left !important;
-            min-width: 300px;
+            min-width: 200px;
             white-space: normal;
             line-height: 1.5;
             color: #2c3e50;
             font-weight: 500;
         }
 
-        .table td:nth-child(6) { white-space: nowrap; font-weight: 600; color: #27ae60; letter-spacing: -0.5px; } 
-        .table td:nth-child(7) { 
-            min-width: 150px; 
+        .table td:nth-child(6) { white-space: nowrap; font-weight: 600; color: #146740; letter-spacing: -0.5px; }
+        .table td:nth-child(7) {
+            min-width: 110px;
             white-space: normal;
             text-align: center;
             font-size: 0.85em;
-        } 
+        }
 
-        .table td:nth-child(8) { white-space: nowrap; color: #7f8c8d; font-size: 0.85em; } 
-        .table td:nth-child(9) { width: 80px; } 
+        .table td:nth-child(8) { white-space: nowrap; color: #405161; font-size: 0.85em; }
+        .table td:nth-child(9) { min-width: 108px; }
 
         .table tbody tr:hover { background-color: #f8f9fa; }
 
-        @media (min-width: 1600px) {
-            .table td:nth-child(5) { min-width: 600px; }
-            .table td:nth-child(4) { min-width: 250px; }
-            .table td:nth-child(7) { min-width: 200px; }
-            .container-fluid { padding-left: 3rem !important; padding-right: 3rem !important; }
-        }
-
-        @media (min-width: 1200px) and (max-width: 1599px) {
-            .table td:nth-child(5) { min-width: 400px; }
-            .container-fluid { padding-left: 2rem !important; padding-right: 2rem !important; }
-        }
-
-        @media (max-width: 991px) {
-            .table th, .table td { padding: 8px 5px; font-size: 0.85rem; }
-            .table td:nth-child(5) { min-width: 220px; } 
-        }
-
-        @media (max-width: 768px) {
-            .table td:nth-child(4),
-            .table td:nth-child(5),
-            .table td:nth-child(7) {
-                min-width: auto;
-                max-width: 70vw;
+        .table td { overflow-wrap: anywhere; }
+        .table td:nth-child(5) { width: 30%; }
+        @media (max-width: 1100px) {
+            .table, .table tbody, .table tr { display: block; }
+            .table thead { position: absolute; clip-path: inset(100%); }
+            .table tr { border-top: 3px solid #2574af; }
+            .table tr td:nth-child(n) {
+                width: 100%; display: block; text-align: left; min-width: 0;
+                white-space: normal; font-size: .95rem; padding: .6rem 1rem;
             }
+            .table td::before { content: attr(data-title); display: block; color: #1465ab; font-weight: 600; }
         }
 
         @media (hover: none), (pointer: coarse) {
@@ -243,12 +228,12 @@
     </svg>
 
     <header class="header-banner">
-	    <img class="banner-img" src="../static/OpenSAI_Nqr1g1470ii.jpg" alt="Nqr1g — Transparencia ciudadana en tiempo real">
+	    <img class="banner-img" src="../static/OpenSAI_Nqr1g1470ii.jpg" alt="Nqr1g — Transparencia ciudadana">
     </header>
     <div class="text-center">
     <div class="container-fluid">
-       <h1><svg class="icon" aria-hidden="true"><use href="#icon-contract"></use></svg> Consulta de Contratación SECOP</h1>
-         <p class="lead">Búsqueda en tiempo real sobre datos.gov.co</p>
+       <h1><svg class="icon" aria-hidden="true"><use href="#icon-contract"></use></svg> Consulta de contratos del SECOP</h1>
+         <p class="lead">Busque por contratista y año de firma en datos.gov.co</p>
     </div>
     </div>
     <main class="container-fluid px-3 px-lg-5">
@@ -257,12 +242,20 @@
                 <div class="card shadow-sm border-0 mb-4">
                     <div class="card-body">
                         <form id="search-form" action="/" method="GET" class="row g-3">
-                            <div class="col-md-6">
-                                <label for="contratista" class="form-label fw-bold">Contratista</label>
-                                <input type="text" id="contratista" class="form-control" name="contratista" value="{{ c_val }}" placeholder="Ej. OpenSAI" autocomplete="organization" inputmode="search" required>
+                            <div class="col-md-3">
+                                <label for="modo" class="form-label fw-bold">Buscar por</label>
+                                <select id="modo" class="form-select" name="modo">
+                                    {% for key, label in modes.items() %}
+                                    <option value="{{ key }}" {% if key == search.mode %}selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
                             </div>
                             <div class="col-md-4">
-                                <label for="anio" class="form-label fw-bold">Año</label>
+                                <label for="contratista" class="form-label fw-bold">Contratista</label>
+                                <input type="text" id="contratista" class="form-control" name="contratista" value="{{ c_val }}" maxlength="160" aria-describedby="ayuda" placeholder="Nombre o número" autocomplete="organization" inputmode="search" required>
+                            </div>
+                            <div class="col-md-3">
+                                <label for="anio" class="form-label fw-bold">Año de firma</label>
                                 <input type="number" id="anio" class="form-control" name="anio" value="{{ y_val }}" min="2000" max="{{ current_year + 1 }}" autocomplete="off" inputmode="numeric" required>
                             </div>
                             <div class="col-md-2 d-flex align-items-end">
@@ -270,75 +263,17 @@
                                     <svg class="icon me-1" aria-hidden="true"><use href="#icon-search"></use></svg> Buscar
                                 </button>
                             </div>
+                            <div class="col-12 mt-2">
+                                <p class="form-text" id="ayuda">Escriba al menos tres caracteres. El nombre exacto conserva mayúsculas y puntuación. Para el NIT, indique el número sin dígito de verificación.</p>
+                                <label><input type="checkbox" name="directa" value="1" {% if search.direct %}checked{% endif %}> Consultar solo SECOP I directo para contrastar procesos y adjudicaciones</label>
+                            </div>
                         </form>
                     </div>
                 </div>
             </div>
         </div>
 
-        {% if error %}
-        <div class="alert alert-danger" role="alert">
-            {% if upstream_outage %}
-            <svg class="icon me-1" aria-hidden="true"><use href="#icon-alert"></use></svg>
-            <strong>Falla de servicio externo:</strong> {{ error }}
-            {% else %}
-            <svg class="icon me-1" aria-hidden="true"><use href="#icon-alert"></use></svg> {{ error }}
-            {% endif %}
-        </div>
-        {% endif %}
-
-        {% if warnings %}
-        <div class="alert alert-warning" role="alert">
-            <svg class="icon me-1" aria-hidden="true"><use href="#icon-alert"></use></svg>
-            <strong>Avisos operativos:</strong>
-            <ul class="mb-0 mt-2">
-                {% for w in warnings %}
-                <li>{{ w }}</li>
-                {% endfor %}
-            </ul>
-        </div>
-        {% endif %}
-
-        {% if limited_results %}
-        <div class="alert alert-secondary" role="alert">
-            <svg class="icon me-1" aria-hidden="true"><use href="#icon-filter"></use></svg> Se aplica límite de navegación por rendimiento.
-        </div>
-        {% endif %}
-
-        {% if no_results %}
-        <div class="alert alert-info" role="alert">
-            <svg class="icon me-1" aria-hidden="true"><use href="#icon-info"></use></svg> No se encontraron resultados para la búsqueda solicitada.
-        </div>
-        {% endif %}
-
-        {% if table %}
-        <div class="card shadow-sm border-0 animate__animated animate__fadeIn">
-            <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center flex-wrap">
-                <span>Resultados de la búsqueda</span>
-                <span class="badge bg-secondary ms-2">{{ count }} encontrados</span>
-            </div>
-            
-            <div class="card-body p-0 table-responsive">
-                {{ table|safe }}
-            </div>
-
-            {% if pages > 1 %}
-            <div class="card-footer bg-white py-3">
-                <nav aria-label="Navegación de resultados">
-                    <ul class="pagination justify-content-center mb-0 flex-wrap">
-                        <li class="page-item {% if curr_page <= 1 %}disabled{% endif %}">
-                            <a class="page-link" href="/?contratista={{ c_val|urlencode }}&anio={{ y_val }}&page={{ curr_page-1 }}">Anterior</a>
-                        </li>
-                        <li class="page-item disabled"><span class="page-link">Página {{ curr_page }} de {{ pages }}</span></li>
-                        <li class="page-item {% if curr_page >= pages %}disabled{% endif %}">
-                            <a class="page-link" href="/?contratista={{ c_val|urlencode }}&anio={{ y_val }}&page={{ curr_page+1 }}">Siguiente</a>
-                        </li>
-                    </ul>
-                </nav>
-            </div>
-            {% endif %}
-        </div>
-        {% endif %}
+        {% include "results.html" %}
     </main>
 
     <div id="loading-indicator" class="loading-indicator d-none" aria-live="polite" aria-atomic="true">
@@ -348,7 +283,7 @@
             <p class="mb-0 text-muted small">La respuesta de datos.gov.co puede tardar unos segundos.</p>
         </div>
     </div>
-        
+
     <footer class="text-center mt-4 text-muted small py-3">
         <a href="https://opensai.org/" target="_blank" rel="noopener noreferrer" class="text-muted text-decoration-none">&copy; {{ current_year }} OpenSAI.</a>
         <span aria-hidden="true" class="mx-1">·</span>
@@ -377,6 +312,7 @@
                 loading.classList.remove("d-none");
                 button.disabled = true;
                 button.setAttribute("aria-disabled", "true");
+                button.dataset.initial = button.innerHTML;
                 button.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Consultando...';
             });
 

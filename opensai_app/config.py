@@ -4,7 +4,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-
 logger = logging.getLogger("OpenSAI.config")
 
 
@@ -129,42 +128,56 @@ THROTTLE_ERROR_MESSAGE = (
     "Por favor intente nuevamente en unos segundos."
 )
 
-DISPLAY_COLUMNS = {
-    "Origen": "Fuente",
-    "id_contrato": "ID Proceso",
-    "entidad": "Entidad",
-    "objeto": "Objeto",
-    "Valor (COP)": "Valor (COP)",
-    "contratista": "Contratista",
-    "fecha": "Fecha",
+SOURCES = {
+    "SECOP_I": SourceConfig("rpmr-utcd", {
+        "constancia": "numero_del_contrato",
+        "proceso": "numero_de_proceso",
+        "entidad": "nombre_de_la_entidad",
+        "objeto": "objeto_a_contratar",
+        "integrado": "valor_contrato",
+        "contratista": "nom_raz_social_contratista",
+        "documento": "documento_proveedor",
+        "tipo_doc": "tipo_documento_proveedor",
+        "fecha": "fecha_de_firma_del_contrato",
+        "estado": "estado_del_proceso",
+        "url": "url_contrato",
+    }),
+    "SECOP_II": SourceConfig("jbjy-vk9h", {
+        "clave": "id_contrato",
+        "referencia": "referencia_del_contrato",
+        "portafolio": "proceso_de_compra",
+        "entidad": "nombre_entidad",
+        "objeto": "objeto_del_contrato",
+        "valor": "valor_del_contrato",
+        "contratista": "proveedor_adjudicado",
+        "documento": "documento_proveedor",
+        "tipo_doc": "tipodocproveedor",
+        "grupo": "es_grupo",
+        "fecha": "fecha_de_firma",
+        "estado": "estado_contrato",
+        "url": "urlproceso.url",
+    }),
 }
 
-SOURCES = {
-    "SECOP_I": SourceConfig(
-        dataset_id="rpmr-utcd",
-        cols={
-            "id_contrato": "numero_del_contrato",
-            "entidad": "nombre_de_la_entidad",
-            "objeto": "objeto_a_contratar",
-            "valor": "valor_contrato",
-            "contratista": "nom_raz_social_contratista",
-            "fecha": "fecha_de_firma_del_contrato",
-            "url": "url_contrato",
-        },
-    ),
-    "SECOP_II": SourceConfig(
-        dataset_id="jbjy-vk9h",
-        cols={
-            "id_contrato": "referencia_del_contrato",
-            "entidad": "nombre_entidad",
-            "objeto": "objeto_del_contrato",
-            "valor": "valor_del_contrato",
-            "contratista": "proveedor_adjudicado",
-            "fecha": "fecha_de_firma",
-            "url": "urlproceso.url",
-        },
-    ),
-}
+# La fuente directa tiene otra unidad de registro. Nunca se suma a Integrado.
+DIRECT = SourceConfig("f789-7hwg", {
+    "constancia": "numero_de_constancia",
+    "relacion": "uid",
+    "referencia": "numero_de_contrato",
+    "proceso": "numero_de_proceso",
+    "entidad": "nombre_entidad",
+    "objeto": "detalle_del_objeto_a_contratar",
+    "presupuesto": "cuantia_proceso",
+    "firma": "cuantia_contrato",
+    "adiciones": "valor_contrato_con_adiciones",
+    "divisa": "moneda",
+    "contratista": "nom_razon_social_contratista",
+    "documento": "identificacion_del_contratista",
+    "tipo_doc": "tipo_identifi_del_contratista",
+    "fecha": "fecha_de_firma_del_contrato",
+    "estado": "estado_del_proceso",
+    "url": "ruta_proceso_en_secop_i.url",
+})
 
 
 def _resolve_strict_security_mode(app_env: str) -> bool:
@@ -204,9 +217,6 @@ def _load_search_settings(timeout_cap_seconds: float) -> SearchSettings:
         max_query_window=max_query_window,
         search_mode=_resolve_search_mode(),
         use_unaccent=os.getenv("SOCRATA_USE_UNACCENT", "0").strip().lower() in {"1", "true", "yes"},
-        # Budgets tuned from measured Socrata latencies:
-        # count p95 (SECOP II) ~0.75s, worst-case p99 (SECOP I starts_with) ~11.5s.
-        # rows p95 @5000 ~1.5s. `contains` on SECOP I times out reliably → never enabled by default.
         request_budget_seconds=_get_capped_float_env(
             "REQUEST_BUDGET_SECONDS",
             30.0,
@@ -237,8 +247,8 @@ def _load_search_settings(timeout_cap_seconds: float) -> SearchSettings:
 def _load_socrata_settings(timeout_cap_seconds: float) -> SocrataSettings:
     return SocrataSettings(
         app_token=os.getenv("SOCRATA_APP_TOKEN", None),
-        # Concurrency: measured linear zone ≤ 8 parallel; queueing explicit at 10+.
-        max_concurrent_requests=_get_int_env("MAX_CONCURRENT_REQUESTS", 6, 1, 50),
+        # Dos solicitudes por proceso con cuatro procesos en la imagen.
+        max_concurrent_requests=_get_int_env("MAX_CONCURRENT_REQUESTS", 2, 1, 50),
         max_retries=_get_int_env("SOCRATA_MAX_RETRIES", 2, 0, 5),
         retry_base_seconds=_get_float_env("SOCRATA_RETRY_BASE_SECONDS", 0.4, 0.1),
         max_retry_delay_seconds=_get_float_env("SOCRATA_MAX_RETRY_DELAY_SECONDS", 2.0, 0.2),

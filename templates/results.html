@@ -1,0 +1,109 @@
+{% if search.error %}
+<div class="alert alert-danger" role="alert">
+    {{ search.error }}
+    {% if search.status == 409 or search.current_page > 1 %}
+    <a href="{{ link() }}">Volver a la primera página</a>
+    {% endif %}
+</div>
+{% endif %}
+{% if search.partial or search.warnings or search.stale %}
+<section class="alert alert-warning" role="alert">
+    {% if search.partial %}<strong>Consulta parcial. No se puede confirmar el total.</strong>{% endif %}
+    {% if search.stale %}<p class="mb-0">Posible desfase de actualización en {{ search.stale|join(', ') }}.</p>{% endif %}
+    <ul class="mb-0">{% for warning in search.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+    {% if search.partial %}<a href="{{ link() }}">Reintentar desde el inicio</a>{% endif %}
+</section>
+{% endif %}
+{% if search.revisions %}
+<details class="mb-3 small">
+    <summary>Fuentes y actualización · Consulta del {{ now }} (Bogotá)</summary>
+    <ul>
+    {% for source, stamp in search.revisions.items() %}
+        <li>{{ source|replace('_', ' ')|replace('DIRECTO', 'directo') }} · {{ stamp|localdate }}</li>
+    {% endfor %}
+    </ul>
+    <p>Se filtra por fecha de firma. Los registros sin esa fecha quedan fuera.
+    {% if search.direct %}La vista directa puede repetir adjudicaciones y presentar estados diferentes para un proceso. No sume las filas.
+    {% else %}Se consultan SECOP Integrado para el origen SECOP I y Contratos Electrónicos para SECOP II.
+    El valor de Integrado puede ser el presupuesto del proceso. Consulte también la
+    <a href="{{ link(directa=1) }}">fuente directa de SECOP I</a> para revisar diferencias de cobertura.{% endif %}</p>
+</details>
+{% endif %}
+{% if search.no_results %}
+<p class="alert alert-info">No se encontraron coincidencias con estos filtros en las fuentes consultadas.</p>
+{% endif %}
+{% if search.rows %}
+<section class="card shadow-sm border-0">
+    <div class="card-header bg-white d-flex justify-content-between flex-wrap gap-2">
+        <strong>{% if search.partial %}Resultados parciales{% elif search.direct %}SECOP I directo · Filas de procesos y adjudicaciones{% else %}Resultados de SECOP I y II{% endif %}</strong>
+        <span>{{ search.rows|length }} filas visibles
+            {% if not search.partial %}
+                {% if search.total is not none %} · {{ search.total }} registros en total
+                {% elif search.current_page == 1 %} · <a href="{{ link(total=1) }}">Consultar total</a>{% endif %}
+            {% endif %}
+        </span>
+    </div>
+    {% if search.mode == 'nit' %}
+    <p class="small px-3 pt-2 mb-0">Coincidencia por número. Verifique el tipo de documento y el nombre. Un grupo puede compartir el número registrado de un integrante.</p>
+    {% endif %}
+    <div class="table-responsive">
+        <table class="table table-hover table-striped align-middle small">
+            <thead><tr>{% for title in ['N.º','Fuente','Proceso y contrato','Entidad','Objeto','Valores','Contratista','Firma','Consulta'] %}
+            <th scope="col">{{ title }}</th>{% endfor %}</tr></thead>
+            <tbody>
+            {% for row in search.rows %}
+            <tr>
+                <td data-title="N.º">{{ start + loop.index0 }}</td>
+                <td data-title="Fuente">{{ row.fuente|replace('_', ' ')|replace('DIRECTO', 'directo') }}<small>{{ row.estado or 'Sin estado' }}</small>
+                    {% if row.estado_directo and row.estado_directo != row.estado %}<small>Estado en la fuente directa<br>{{ row.estado_directo }}</small>{% endif %}</td>
+                <td data-title="Proceso y contrato">
+                    {% if row.fuente == 'SECOP_II' %}<small>Portafolio de compra</small>{{ row.portafolio or 'Sin dato' }}
+                    {% else %}<small>Proceso</small>{{ row.proceso or 'Sin dato' }}{% endif %}
+                    {% if row.constancia %}<small>{% if row.relacion or search.direct %}Constancia{% else %}Referencia de Integrado{% endif %}</small>{{ row.constancia }}{% endif %}
+                    {% if row.clave %}<small>Contrato en SECOP II</small>{{ row.clave }}{% endif %}
+                    {% if row.relacion %}<small>Proceso y adjudicación</small>{{ row.relacion }}{% endif %}
+                    <small>Referencia contractual</small>{{ row.referencia or 'Sin dato' }}
+                </td>
+                <td data-title="Entidad">{{ row.entidad or 'Sin dato' }}</td>
+                <td data-title="Objeto">
+                    {% if row.objeto and row.objeto|length > 260 %}
+                    <details><summary>{{ row.objeto[:200] }}…</summary>{{ row.objeto[200:] }}</details>
+                    {% else %}{{ row.objeto or 'Sin dato' }}{% endif %}
+                </td>
+                <td data-title="Valores">
+                    {% if row.fuente == 'SECOP_II' %}
+                        <small>Valor del contrato</small>{{ row.get('valor')|money }}
+                    {% else %}
+                        {% if row.fuente == 'SECOP_I' %}
+                            <small>Integrado · Puede ser el presupuesto</small>{{ row.get('integrado')|money }}
+                            <small>{{ row.cruce or 'Sin contraste directo' }}</small>
+                        {% endif %}
+                        {% if row.relacion or search.direct %}
+                            <small>Presupuesto del proceso</small>{{ row.get('presupuesto')|money(row.get('divisa')) }}
+                            <small>Cuantía de firma</small>{{ row.get('firma')|money(row.get('divisa')) }}
+                            <small>Con adiciones</small>{{ row.get('adiciones')|money(row.get('divisa')) }}
+                        {% endif %}
+                    {% endif %}
+                </td>
+                <td data-title="Contratista">{{ row.contratista or 'Sin dato' }}<small>{{ row.tipo_doc or 'Tipo sin informar' }}</small>
+                    {% if row.grupo in ['Si','Sí','SI','SÍ'] %}<strong>Grupo de proveedores</strong><small>El importe corresponde al grupo.</small>{% endif %}</td>
+                <td data-title="Firma">{{ row.fecha[:10] }}</td>
+                <td data-title="Consulta">
+                    {% if row.url|process_url %}<a href="{{ row.url|process_url }}" target="_blank" rel="noopener noreferrer">Ver proceso</a>{% endif %}
+                    {% if row.clave %}<a href="/detalle?contrato={{ row.clave|urlencode }}" target="_blank" rel="noopener noreferrer">Contrastar datos</a>{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if search.limited_results %}<p class="alert alert-info">Llegó al límite de navegación. Precise la búsqueda para ver otros registros.</p>{% endif %}
+    {% if search.previous or search.following %}
+    <nav class="card-footer bg-white d-flex justify-content-center align-items-center gap-3" aria-label="Navegación de resultados">
+        {% if search.previous %}<a class="btn btn-outline-primary" href="{{ link(page=search.current_page-1, cursor=search.previous) }}">Anterior</a>{% endif %}
+        <span>Página {{ search.current_page }}</span>
+        {% if search.following %}<a class="btn btn-outline-primary" href="{{ link(page=search.current_page+1, cursor=search.following) }}">Siguiente</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>
+{% endif %}

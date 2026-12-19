@@ -10,7 +10,6 @@ from .config import settings
 from .observability import logger, record_http_request
 from .security import build_csp_header
 
-
 _SILENT_PATHS = {"/healthz", "/healthz/upstream", "/metrics", "/favicon.ico"}
 
 
@@ -38,7 +37,9 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         response.headers["X-Request-ID"] = request_id
         path = request.url.path
         if path not in _SILENT_PATHS:
-            record_http_request(request.method, path, response.status_code, elapsed_seconds)
+            route = request.scope.get("route")
+            label = getattr(route, "path", "/static" if path.startswith("/static/") else "unmatched")
+            record_http_request(request.method, label, response.status_code, elapsed_seconds)
             logger.info(
                 "request_id=%s method=%s path=%s status=%s latency_ms=%.2f",
                 request_id,
